@@ -59,8 +59,16 @@ public struct PmsetWakeBooker: WakeBooking {
         self.timeZone = timeZone
     }
 
+    /// Booking the same wake twice is a no-op. The scheduler books again whenever it didn't hear that a booking
+    /// worked, and `pmset` happily adds a duplicate each time (hundreds of them fill its list and then it refuses
+    /// every booking), so a booking whose answer was lost must be safe to repeat.
     public func book(at date: Date, owner: String) throws {
-        try runPmset(["schedule", "wake", format(date), owner])
+        let when = format(date)
+        let existing = try? PmsetScheduleReader(runner: runner, timeZone: timeZone).scheduledEvents()
+        if existing?.contains(where: { $0.kind == "wake" && $0.owner == owner && format($0.date) == when }) == true {
+            return
+        }
+        try runPmset(["schedule", "wake", when, owner])
     }
 
     public func cancel(at date: Date, owner: String) throws {

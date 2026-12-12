@@ -40,7 +40,7 @@ struct WakeHelperTests {
         let link = Link()
         try link.booker.book(at: soon, owner: "com.wakeupmanager.scheduler")
 
-        let command = try #require(link.runner.commands.first)
+        let command = try #require(link.runner.commands.first { $0.contains("schedule") })
         #expect(command[0] == "/usr/bin/pmset")
         #expect(Array(command[1...2]) == ["schedule", "wake"])
         #expect(command.last == "com.wakeupmanager.scheduler")
