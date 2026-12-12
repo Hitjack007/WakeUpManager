@@ -11,6 +11,7 @@
 import AppKit
 import Observation
 import OSLog
+import Security
 import ServiceManagement
 import UserNotifications
 
@@ -117,6 +118,49 @@ final class PermissionsModel {
             case .allowed, .denied, .unavailable: false
             }
         }
+    }
+
+    // MARK: Registrations from another team
+
+    private static let registeredTeamKey = "registeredServicesTeam"
+
+    /// The team that signed this copy of the app.
+    private static var ownTeamIdentifier: String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// macOS remembers the team a background service was registered under, and launchd then refuses to start
+    /// programs signed by any other team (the agent exits with EX_CONFIG and never runs). So after an update
+    /// that changes the signing team, a service that was already switched on has to be registered again.
+    /// Services that were never switched on are left alone: the user hasn't been asked for those yet.
+    static func reregisterServicesIfTeamChanged() async {
+        guard let team = ownTeamIdentifier else { return }
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: registeredTeamKey) != team else { return }
+
+        let services: [(name: String, service: SMAppService)] = [
+            ("scheduler agent", SMAppService.agent(plistName: agentPlistName)),
+            ("wake helper", SMAppService.daemon(plistName: helperPlistName)),
+        ]
+        for (name, service) in services {
+            guard service.status == .enabled || service.status == .requiresApproval else { continue }
+            do {
+                try await service.unregister()
+                try service.register()
+                log.notice("Registered the \(name) again under team \(team)")
+            } catch {
+                log.error("Registering the \(name) again failed: \(error.localizedDescription)")
+                return // Try again next launch.
+            }
+        }
+        defaults.set(team, forKey: registeredTeamKey)
     }
 
     // MARK: Reading the current state
