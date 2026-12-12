@@ -102,7 +102,7 @@ final class PermissionsModel {
 
     /// The property lists inside the app bundle (Contents/Library/LaunchAgents and LaunchDaemons).
     static let agentPlistName = "com.wakeupmanager.agent.plist"
-    static let helperPlistName = "com.wakeupmanager.helper.plist"
+    static let helperPlistName = "com.wakeupmanager.wakehelper.plist"
 
     func status(of kind: PermissionKind) -> PermissionStatus {
         statuses[kind] ?? .notAsked
@@ -146,7 +146,7 @@ final class PermissionsModel {
             domain: "gui/\(getuid())", label: "com.wakeupmanager.agent")
         static let helper = LaunchdService(
             name: "wake helper", service: SMAppService.daemon(plistName: PermissionsModel.helperPlistName),
-            domain: "system", label: "com.wakeupmanager.helper")
+            domain: "system", label: "com.wakeupmanager.wakehelper")
 
         static func of(_ kind: PermissionKind) -> LaunchdService? {
             switch kind {
@@ -242,6 +242,15 @@ final class PermissionsModel {
     /// the Permissions screen shows it as needing "Allow in Login Items", and that button finishes the job.
     /// Services that aren't switched on are left alone: the user hasn't been asked for those yet.
     static func repairServicesLaunchdCantRun() async {
+        // Before 1.0.1 the helper was registered as com.wakeupmanager.helper. macOS kept that record, with the old
+        // signing team in it, through every unregister and register, so the helper got a new name (a new record).
+        // Drop the old entry if it's still around; nothing to do if it isn't.
+        let legacyHelper = SMAppService.daemon(plistName: "com.wakeupmanager.helper.plist")
+        if legacyHelper.status != .notRegistered && legacyHelper.status != .notFound {
+            do { try await legacyHelper.unregister() } catch {
+                log.notice("Dropping the old helper entry failed: \(String(describing: error), privacy: .public)")
+            }
+        }
         let team = ownTeamIdentifier
         for entry in [LaunchdService.agent, .helper] where entry.service.status == .enabled {
             guard !(await entry.isHealthy(team: team)) else { continue }

@@ -218,7 +218,7 @@ for item in \
     "Contents/Helpers/wakeup-helper" \
     "Contents/Helpers/wakeup" \
     "Contents/Library/LaunchAgents/com.wakeupmanager.agent.plist" \
-    "Contents/Library/LaunchDaemons/com.wakeupmanager.helper.plist"; do
+    "Contents/Library/LaunchDaemons/com.wakeupmanager.wakehelper.plist"; do
     if [ ! -e "$APP_PATH/$item" ]; then
         echo "Error: $item is missing from the archive. Is the \"Embed scheduler programs\" build phase on the target?"
         exit 1

@@ -5,7 +5,7 @@
 #   Contents/Helpers/wakeup-helper    the root helper (LaunchDaemon)
 #   Contents/Helpers/wakeup           the command line tool for scripts and agents
 #   Contents/Library/LaunchAgents/    com.wakeupmanager.agent.plist
-#   Contents/Library/LaunchDaemons/   com.wakeupmanager.helper.plist
+#   Contents/Library/LaunchDaemons/   com.wakeupmanager.wakehelper.plist
 #
 # It runs as a Run Script build phase of the WakeUpManager target, before the app is signed, so the app's
 # signature covers everything. Each program is signed here with the app's identity and its own identifier,
@@ -51,7 +51,7 @@ install_program wakeup        com.Hitjack007.WakeUpManager.cli
 # The property lists name the team so the agent and helper only trust each other.
 sed "s/@TEAM@/$DEVELOPMENT_TEAM/g" "$SRCROOT/Packaging/com.wakeupmanager.agent.plist" \
   > "$APP/Library/LaunchAgents/com.wakeupmanager.agent.plist"
-sed "s/@TEAM@/$DEVELOPMENT_TEAM/g" "$SRCROOT/Packaging/com.wakeupmanager.helper.plist" \
-  > "$APP/Library/LaunchDaemons/com.wakeupmanager.helper.plist"
+sed "s/@TEAM@/$DEVELOPMENT_TEAM/g" "$SRCROOT/Packaging/com.wakeupmanager.wakehelper.plist" \
+  > "$APP/Library/LaunchDaemons/com.wakeupmanager.wakehelper.plist"
 
 echo "Embedded the scheduler programs in $APP"

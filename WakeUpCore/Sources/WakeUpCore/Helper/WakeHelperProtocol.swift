@@ -13,7 +13,7 @@ import Foundation
 
 public enum WakeHelperConstants {
     /// The Mach service the helper listens on. Must match `MachServices` in the daemon's property list.
-    public static let machServiceName = "com.wakeupmanager.helper"
+    public static let machServiceName = "com.wakeupmanager.wakehelper"
     public static let version = "1"
     /// Code signing identifiers of the programs that may talk to the helper.
     public static let appIdentifier = "com.Hitjack007.WakeUpManager"

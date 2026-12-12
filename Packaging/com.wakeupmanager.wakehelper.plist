@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.wakeupmanager.helper</string>
+    <string>com.wakeupmanager.wakehelper</string>
     <key>BundleProgram</key>
     <string>Contents/Helpers/wakeup-helper</string>
     <key>ProgramArguments</key>
@@ -14,7 +14,7 @@
     </array>
     <key>MachServices</key>
     <dict>
-        <key>com.wakeupmanager.helper</key>
+        <key>com.wakeupmanager.wakehelper</key>
         <true/>
     </dict>
     <key>AssociatedBundleIdentifiers</key>
