@@ -310,6 +310,9 @@ public struct EngineSettings: Equatable, Sendable {
     public var planAhead = 2
     /// While a job runs, a wake is kept booked this far ahead, so a Mac put to sleep by hand wakes itself
     /// and carries on. The wake is moved forward every `safetyWakeRefreshSeconds`.
+    /// After a wake fails to book, how long before the engine tries that one again. Without it a failing booking
+    /// is retried on every pass, which can be several times a second.
+    public var bookingRetrySeconds: TimeInterval = 60
     public var safetyWakeAheadSeconds: TimeInterval = 5 * 60
     public var safetyWakeRefreshSeconds: TimeInterval = 2 * 60
     /// Don't book a separate wake for a job that starts while an earlier job is expected to be holding

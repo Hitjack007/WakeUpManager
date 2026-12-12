@@ -431,6 +431,20 @@ struct TimingTests {
         #expect(world.bookedWakes == [t("06:55")])
         #expect(engine.state.notices.filter { $0.kind == .wakeBookingFailed && !$0.resolved }.isEmpty)
     }
+
+    @Test func aFailingBookingIsNotRetriedOnEveryPass() {
+        let (engine, world) = newEngine()
+        world.failBooking = true
+        EngineFixtures.scheduled(EngineFixtures.request(), engine: engine)
+        engine.advance(now: t("06:01"))
+        let attempts = world.bookAttempts
+        for second in 1...30 { engine.advance(now: t("06:01").addingTimeInterval(Double(second))) }
+        #expect(world.bookAttempts == attempts)
+
+        engine.advance(now: t("06:01").addingTimeInterval(engine.settings.bookingRetrySeconds))
+        #expect(world.bookAttempts == attempts + 1)
+        #expect(world.noticeCount(.wakeBookingFailed) == 1)
+    }
 }
 
 @Suite("Holding the Mac awake")

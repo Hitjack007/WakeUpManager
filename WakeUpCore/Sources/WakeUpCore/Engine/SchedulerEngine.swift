@@ -18,6 +18,8 @@ public final class SchedulerEngine {
     /// Jobs already told about a missed run during the current `advance`, so a Mac that was off for
     /// days produces one notice per job rather than one per missed run.
     private var missedNoticed: Set<String> = []
+    /// When each wake that failed to book may be tried again.
+    private var bookingRetryAt: [Date: Date] = [:]
 
     public init(
         state: EngineState = EngineState(),
@@ -423,12 +425,15 @@ public final class SchedulerEngine {
             if wake > now { try? ports.wakes.cancel(at: wake, owner: settings.wakeOwner) }
             state.bookedWakes.remove(wake)
         }
+        bookingRetryAt = bookingRetryAt.filter { desired.contains($0.key) }
         for wake in desired.sorted() where !state.bookedWakes.contains(wake) {
+            if let retryAt = bookingRetryAt[wake], now < retryAt { continue }
             do {
                 try ports.wakes.book(at: wake, owner: settings.wakeOwner)
                 state.bookedWakes.insert(wake)
-                resolveNotices(kind: .wakeBookingFailed)
+                bookingRetryAt[wake] = nil
             } catch {
+                bookingRetryAt[wake] = now.addingTimeInterval(settings.bookingRetrySeconds)
                 let alreadyTold = state.notices.contains { $0.kind == .wakeBookingFailed && !$0.resolved }
                 if !alreadyTold {
                     addNotice(
@@ -437,6 +442,8 @@ public final class SchedulerEngine {
                 }
             }
         }
+        // The problem is over once every wake that is wanted is booked, not when one of several succeeds.
+        if desired.isSubset(of: state.bookedWakes) { resolveNotices(kind: .wakeBookingFailed) }
     }
 
     /// The wakes that have to be booked. A job whose wake falls while an earlier job is expected to be

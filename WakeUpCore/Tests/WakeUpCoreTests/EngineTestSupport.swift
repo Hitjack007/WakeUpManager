@@ -8,6 +8,7 @@ final class FakeWorld: WakeBooking, AwakeHolder, JobLauncher, PowerSensor, UserN
     var bookedWakes: [Date] = []
     var cancelledWakes: [Date] = []
     var failBooking = false
+    private(set) var bookAttempts = 0
 
     // Awake hold
     private(set) var isHeld = false
@@ -39,6 +40,7 @@ final class FakeWorld: WakeBooking, AwakeHolder, JobLauncher, PowerSensor, UserN
     // MARK: WakeBooking
 
     func book(at date: Date, owner: String) throws {
+        bookAttempts += 1
         if failBooking { throw BookingFailure() }
         bookedWakes.append(date)
     }
