@@ -11,6 +11,8 @@ public final class StaleProgramWatcher: @unchecked Sendable {
     private let programURL: URL
     private let startedAs: String
     private let timer: DispatchSourceTimer
+    private let lock = NSLock()
+    private var started = false
 
     /// - Returns: nil if this process's own file can't be read, because then there is nothing to compare with.
     /// - Parameter onStale: Called on a background queue, once, when the file has changed.
@@ -25,7 +27,18 @@ public final class StaleProgramWatcher: @unchecked Sendable {
         }
     }
 
-    public func start() { timer.resume() }
+    public func start() {
+        lock.lock(); defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        timer.resume()
+    }
+
+    deinit {
+        timer.cancel()
+        // libdispatch crashes if a timer that was never started is released.
+        if !started { timer.resume() }
+    }
 
     /// True when the file now holds a different program. A file that can't be read (it may be mid-replacement)
     /// doesn't count, so the helper isn't stopped for nothing.
