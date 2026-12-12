@@ -14,6 +14,9 @@ import WakeUpCore
 final class SchedulerStore {
     // MARK: Data
 
+    /// Whether the scheduler agent has Full Disk Access; nil until it says (see `StatusReport`).
+    var agentCanReadProtectedFiles: Bool?
+
     var clients: [MockClient] {
         didSet { refreshClientGroups() }
     }

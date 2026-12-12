@@ -145,3 +145,29 @@ struct StaleProgramWatcherTests {
         #expect(await iterator.next() != nil)
     }
 }
+
+@Suite("Protected file access")
+struct ProtectedFileAccessTests {
+    @Test func aReadableFileCounts() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(ProtectedFileAccess.canRead(url.path) == true)
+    }
+
+    @Test func aFileTheProcessIsRefusedCountsAsNo() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: url)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try? FileManager.default.removeItem(at: url)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        // root ignores file permissions, so there is nothing to refuse
+        if getuid() != 0 { #expect(ProtectedFileAccess.canRead(url.path) == false) }
+    }
+
+    @Test func aMissingFileIsUnknown() {
+        #expect(ProtectedFileAccess.canRead("/nonexistent/\(UUID().uuidString)") == nil)
+    }
+}

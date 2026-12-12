@@ -137,6 +137,7 @@ extension SchedulerStore {
     func apply(_ report: StatusReport) {
         applyingReport = true
         defer { applyingReport = false }
+        agentCanReadProtectedFiles = report.canReadProtectedFiles
         let saved = report.userSettings
         if batteryFloor != saved.batteryFloorPercent { batteryFloor = saved.batteryFloorPercent }
         if mediumAbove != saved.mediumAbovePercent { mediumAbove = saved.mediumAbovePercent }

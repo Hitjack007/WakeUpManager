@@ -140,14 +140,20 @@ public struct StatusReport: Codable, Equatable, Sendable {
     public var userSettings: SchedulerSettings
     /// Which build of the agent answered (see `BuildFingerprint`). Agents from before this existed leave it empty.
     public var agentBuild: String?
+    /// Whether the agent has Full Disk Access (it could open a file macOS protects). Nil if it couldn't tell, or
+    /// from an agent that doesn't say. Jobs the agent starts get the same access, so without it a job can't read
+    /// the Desktop, Documents or Downloads folders.
+    public var canReadProtectedFiles: Bool?
 
     public init(
         holdingAwake: Bool, clients: [ClientRecord], executions: [Execution],
         recentHistory: [Execution], openNotices: [Notice],
         blockedWakes: [BlockedWake] = [], allowedWakeOwners: [String] = [], jobs: [JobEntry] = [],
-        userSettings: SchedulerSettings = SchedulerSettings(), agentBuild: String? = nil
+        userSettings: SchedulerSettings = SchedulerSettings(), agentBuild: String? = nil,
+        canReadProtectedFiles: Bool? = nil
     ) {
         self.agentBuild = agentBuild
+        self.canReadProtectedFiles = canReadProtectedFiles
         self.jobs = jobs
         self.userSettings = userSettings
         self.holdingAwake = holdingAwake

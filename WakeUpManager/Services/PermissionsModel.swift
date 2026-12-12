@@ -20,6 +20,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     case openAtLogin
     case schedulerAgent
     case wakeHelper
+    case fullDiskAccess
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .openAtLogin: "Open at login"
         case .schedulerAgent: "Background scheduler"
         case .wakeHelper: "Wake helper"
+        case .fullDiskAccess: "Full Disk Access"
         }
     }
 
@@ -38,6 +40,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .openAtLogin: "menubar.rectangle"
         case .schedulerAgent: "alarm"
         case .wakeHelper: "powersleep"
+        case .fullDiskAccess: "externaldrive.badge.checkmark"
         }
     }
 
@@ -52,6 +55,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
             "Keeps the scheduler running in your login session so it can start jobs and hold the Mac awake while they run."
         case .wakeHelper:
             "Books and cancels the Mac's wake times. macOS only lets a root process do that, so it's a small helper inside this app."
+        case .fullDiskAccess:
+            "Lets the jobs you schedule read files in folders macOS protects, like Desktop, Documents and Downloads. Without it a job there fails with \"Operation not permitted\"."
         }
     }
 
@@ -66,6 +71,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
             "Runs as you, not as an administrator. Switch it off any time in System Settings > Login Items."
         case .wakeHelper:
             "It can only book and cancel wakes. macOS will ask for your approval in System Settings."
+        case .fullDiskAccess:
+            "Only the scheduler's background program uses it, to start your jobs. Switch WakeUpManager on in System Settings > Privacy & Security > Full Disk Access (add it with + if it isn't listed)."
         }
     }
 
@@ -74,6 +81,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         switch self {
         case .notifications: "Allow Notifications"
         case .openAtLogin, .schedulerAgent, .wakeHelper: "Allow in Login Items"
+        case .fullDiskAccess: "Open Full Disk Access"
         }
     }
 }
@@ -104,8 +112,19 @@ final class PermissionsModel {
     static let agentPlistName = "com.wakeupmanager.agent.plist"
     static let helperPlistName = "com.wakeupmanager.wakehelper.plist"
 
+    /// Whether the scheduler agent can read protected files, as it last reported. It's the agent's own answer that
+    /// counts: the permission is checked against the program that starts the jobs, not this app.
+    var agentCanReadProtectedFiles: Bool?
+
     func status(of kind: PermissionKind) -> PermissionStatus {
-        statuses[kind] ?? .notAsked
+        if kind == .fullDiskAccess {
+            switch agentCanReadProtectedFiles {
+            case true?: return .allowed
+            case false?: return .notAsked
+            case nil: return .unavailable("Waiting for the scheduler to report. Switch the background scheduler on first.")
+            }
+        }
+        return statuses[kind] ?? .notAsked
     }
 
     var allAllowed: Bool { PermissionKind.allCases.allSatisfy { status(of: $0).isAllowed } }
@@ -152,7 +171,7 @@ final class PermissionsModel {
             switch kind {
             case .schedulerAgent: .agent
             case .wakeHelper: .helper
-            case .notifications, .openAtLogin: nil
+            case .notifications, .openAtLogin, .fullDiskAccess: nil
             }
         }
 
@@ -284,6 +303,8 @@ final class PermissionsModel {
         case .wakeHelper:
             return await launchdChecked(status(of: LaunchdService.helper.service, kind: kind,
                                                bundledFile: "Contents/Library/LaunchDaemons/\(Self.helperPlistName)"), kind: kind)
+        case .fullDiskAccess:
+            return status(of: .fullDiskAccess)
         }
     }
 
@@ -348,6 +369,10 @@ final class PermissionsModel {
             } else {
                 register(entry.service, kind: kind, name: entry.name)
             }
+
+        case .fullDiskAccess:
+            // macOS has no prompt for this one: the user has to switch it on in System Settings.
+            openSystemSettings(for: kind)
         }
         await refresh()
     }
@@ -377,6 +402,10 @@ final class PermissionsModel {
             if let url { NSWorkspace.shared.open(url) }
         case .openAtLogin, .schedulerAgent, .wakeHelper:
             SMAppService.openSystemSettingsLoginItems()
+        case .fullDiskAccess:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles") {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 }

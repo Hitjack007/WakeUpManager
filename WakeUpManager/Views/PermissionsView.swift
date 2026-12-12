@@ -11,6 +11,7 @@ import SwiftUI
 
 struct PermissionsView: View {
     @Environment(PermissionsModel.self) private var permissions
+    @Environment(SchedulerStore.self) private var store
     @State private var showingWalkthrough = false
 
     var body: some View {
@@ -37,6 +38,9 @@ struct PermissionsView: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: store.agentCanReadProtectedFiles, initial: true) { _, answer in
+            permissions.agentCanReadProtectedFiles = answer
+        }
         .task {
             await permissions.refresh()
             // Switching something on in System Settings doesn't tell us, so look again when the app returns.
@@ -214,6 +218,7 @@ struct PermissionRequestCard: View {
 
 #Preview {
     PermissionsView()
+        .environment(SchedulerStore())
         .environment(PermissionsModel())
         .frame(width: 700, height: 500)
 }

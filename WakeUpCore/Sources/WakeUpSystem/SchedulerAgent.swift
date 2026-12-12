@@ -231,7 +231,8 @@ public final class SchedulerAgent: @unchecked Sendable {
             allowedWakeOwners: state.allowedWakeOwners.sorted(),
             jobs: state.jobs.values.sorted { $0.key < $1.key },
             userSettings: engine.userSettings,
-            agentBuild: BuildFingerprint.ofThisProgram)
+            agentBuild: BuildFingerprint.ofThisProgram,
+            canReadProtectedFiles: ProtectedFileAccess.canRead())
     }
 
     // MARK: Wakes booked by other software
