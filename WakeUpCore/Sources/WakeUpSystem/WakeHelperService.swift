@@ -14,6 +14,8 @@ public final class WakeHelperService: NSObject, WakeHelperProtocol {
 
     private let booker: PmsetWakeBooker
     private let clock: () -> Date
+    /// Held while a request is being handled, so the helper never stops halfway through a booking.
+    private let busy = NSLock()
 
     public init(runner: any CommandRunning = ShellCommandRunner(), timeZone: TimeZone = .current, clock: @escaping () -> Date = Date.init) {
         booker = PmsetWakeBooker(runner: runner, useSudo: false, timeZone: timeZone)
@@ -22,7 +24,18 @@ public final class WakeHelperService: NSObject, WakeHelperProtocol {
 
     // MARK: WakeHelperProtocol
 
+    /// Runs `work` only if no request is being handled, and keeps new ones waiting until it returns.
+    /// Used to stop the helper at a moment when that can't cut a booking short.
+    @discardableResult
+    public func runIfIdle(_ work: () -> Void) -> Bool {
+        guard busy.try() else { return false }
+        defer { busy.unlock() }
+        work()
+        return true
+    }
+
     public func bookWake(at date: Date, owner: String, reply: @escaping (String?) -> Void) {
+        busy.lock(); defer { busy.unlock() }
         if let problem = validate(owner: owner) ?? validateFuture(date) {
             reply(problem)
             return
@@ -31,6 +44,7 @@ public final class WakeHelperService: NSObject, WakeHelperProtocol {
     }
 
     public func cancelEvent(kind: String, at date: Date, owner: String, reply: @escaping (String?) -> Void) {
+        busy.lock(); defer { busy.unlock() }
         guard Self.wakeKinds.contains(kind) else {
             reply("Only wake events can be cancelled.")
             return

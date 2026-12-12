@@ -101,3 +101,47 @@ struct WakeHelperTests {
         #expect(text == "anchor apple generic and (identifier \"a.b\" or identifier \"c.d\") and certificate leaf[subject.OU] = \"TEAM123456\"")
     }
 }
+
+@Suite("Stale program watcher")
+struct StaleProgramWatcherTests {
+    private func makeProgram(_ contents: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("helper-\(UUID().uuidString)")
+        try Data(contents.utf8).write(to: url)
+        return url
+    }
+
+    @Test func noticesWhenTheFileIsReplaced() throws {
+        let url = try makeProgram("old")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let made = StaleProgramWatcher(programURL: url, onStale: {})
+        let watcher = try #require(made)
+        #expect(!watcher.hasChanged())
+        try Data("new".utf8).write(to: url)
+        #expect(watcher.hasChanged())
+    }
+
+    @Test func aMissingFileIsNotAChange() throws {
+        let url = try makeProgram("old")
+        let made = StaleProgramWatcher(programURL: url, onStale: {})
+        let watcher = try #require(made)
+        try FileManager.default.removeItem(at: url)
+        #expect(!watcher.hasChanged())
+    }
+
+    @Test func hasNothingToWatchWhenItsOwnFileCantBeRead() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)")
+        #expect(StaleProgramWatcher(programURL: url, onStale: {}) == nil)
+    }
+
+    @Test func callsBackAfterTheFileChanges() async throws {
+        let url = try makeProgram("old")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        let made = StaleProgramWatcher(programURL: url, interval: 0.05) { continuation.yield() }
+        let watcher = try #require(made)
+        watcher.start()
+        try Data("new".utf8).write(to: url)
+        var iterator = stream.makeAsyncIterator()
+        #expect(await iterator.next() != nil)
+    }
+}

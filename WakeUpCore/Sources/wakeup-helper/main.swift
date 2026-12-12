@@ -29,10 +29,25 @@ guard let team, !team.isEmpty else {
     exit(64)
 }
 
+// Its own lock makes it safe to use from the watcher's queue.
+nonisolated(unsafe) let service = WakeHelperService()
 let delegate = WakeHelperListenerDelegate(
-    service: WakeHelperService(),
+    service: service,
     requirement: WakeHelperConstants.requirement(identifiers: identifiers, teamIdentifier: team))
 let listener = NSXPCListener(machServiceName: WakeHelperConstants.machServiceName)
 listener.delegate = delegate
 listener.resume()
+
+// After an update or reinstall this process would keep running the old program, and macOS would refuse its
+// replies. Stop when the file has changed (never in the middle of a booking); launchd starts the new one the
+// next time something asks for the service.
+let watcher = Bundle.main.executableURL.flatMap { url in
+    StaleProgramWatcher(programURL: url) {
+        service.runIfIdle {
+            FileHandle.standardError.write(Data("wakeup-helper: the program was replaced, stopping so the new one starts.\n".utf8))
+            exit(0)
+        }
+    }
+}
+watcher?.start()
 RunLoop.main.run()
