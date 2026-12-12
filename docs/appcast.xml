@@ -22,5 +22,19 @@
         type="application/octet-stream"/>
     </item>
 
+
+    <item>
+      <title>Version 1.0.1</title>
+      <pubDate>Sat, 12 Dec 2026 04:11:05 +0000</pubDate>
+      <sparkle:version>202612121708</sparkle:version>
+      <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/Hitjack007/WakeUpManager/releases/download/v1.0.1/WakeUpManager-1.0.1.dmg"
+        sparkle:edSignature="f9QFI6sYgOlVY1pBgmwInzhP8w5dt9H10wuDdsrYcMA3o4a14M2LQSuu7HjNtgl1YeYhmTHpSKYKqEBO9B9oAQ=="
+        length="4923818"
+        type="application/octet-stream"/>
+    </item>
+
   </channel>
 </rss>
