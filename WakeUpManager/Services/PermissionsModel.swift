@@ -134,9 +134,9 @@ final class PermissionsModel {
         return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
-    /// The team launchd will insist on for a registered job, read from the launch constraint it saved when the job
-    /// was registered. Nil when launchd has no such job.
-    private static func teamRequiredByLaunchd(domain: String, label: String) async -> String? {
+    /// What launchd holds for a registered job: the team in the launch constraint it saved when the job was
+    /// registered, and whether it has given up starting the job. Nil when launchd has no such job.
+    private static func launchdRecord(domain: String, label: String) async -> (team: String?, spawnFailed: Bool)? {
         await Task.detached {
             let process = Process()
             process.executableURL = URL(filePath: "/bin/launchctl")
@@ -147,15 +147,17 @@ final class PermissionsModel {
             guard (try? process.run()) != nil else { return nil }
             let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
-            guard let range = text.range(of: #""team-identifier" => "([A-Z0-9]+)""#, options: .regularExpression) else { return nil }
-            return text[range].split(separator: "\"").last.map(String.init)
+            guard process.terminationStatus == 0 else { return nil }
+            let team = text.range(of: #""team-identifier" => "([A-Z0-9]+)""#, options: .regularExpression)
+                .flatMap { text[$0].split(separator: "\"").last.map(String.init) }
+            return (team, text.contains("job state = spawn failed"))
         }.value
     }
 
     /// macOS keeps approving a background service across updates, but launchd saved the signing team at the time it
     /// was registered and then refuses to start programs signed by another team (the agent exits with EX_CONFIG, the
     /// helper never starts), while the status still reads "enabled". So after an update that changes the team, a
-    /// service launchd holds under the old team has to be registered again. Services that aren't switched on are
+    /// service launchd holds under the old team, or has given up on, has to be registered again. Services that aren't switched on are
     /// left alone: the user hasn't been asked for those yet.
     static func reregisterServicesIfTeamChanged() async {
         guard let team = ownTeamIdentifier else { return }
@@ -165,18 +167,24 @@ final class PermissionsModel {
         ]
         for (name, service, domain, label) in services {
             guard service.status == .enabled || service.status == .requiresApproval,
-                  let required = await teamRequiredByLaunchd(domain: domain, label: label), required != team
+                  let record = await launchdRecord(domain: domain, label: label),
+                  (record.team != nil && record.team != team) || record.spawnFailed
             else { continue }
-            log.notice("The \(name, privacy: .public) is registered under team \(required, privacy: .public), this app is \(team, privacy: .public): registering it again")
+            log.notice("The \(name, privacy: .public) is held under team \(record.team ?? "none", privacy: .public) (this app is \(team, privacy: .public)), spawn failed: \(record.spawnFailed): registering it again")
             do {
                 try await service.unregister()
             } catch {
                 log.error("Unregistering the \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
-            do {
-                try service.register()
-            } catch {
-                log.error("Registering the \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            // macOS can still be finishing the removal, which refuses the new registration: give it a moment.
+            for attempt in 1...3 {
+                do {
+                    try service.register()
+                    break
+                } catch {
+                    log.error("Registering the \(name, privacy: .public) failed (try \(attempt)): \(String(describing: error), privacy: .public)")
+                    if attempt < 3 { try? await Task.sleep(for: .seconds(Double(attempt))) }
+                }
             }
             log.notice("The \(name, privacy: .public) is now \(String(describing: service.status), privacy: .public)")
             if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
