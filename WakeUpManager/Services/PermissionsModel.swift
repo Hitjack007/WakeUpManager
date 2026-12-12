@@ -120,7 +120,7 @@ final class PermissionsModel {
         }
     }
 
-    // MARK: Registrations from another team
+    // MARK: Registrations launchd can't run
 
     /// The team that signed this copy of the app.
     private static var ownTeamIdentifier: String? {
@@ -134,48 +134,92 @@ final class PermissionsModel {
         return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
-    /// What launchd holds for a registered job: the team in the launch constraint it saved when the job was
-    /// registered, and whether it has given up starting the job. Nil when launchd has no such job.
-    private static func launchdRecord(domain: String, label: String) async -> (team: String?, spawnFailed: Bool)? {
-        await Task.detached {
-            let process = Process()
-            process.executableURL = URL(filePath: "/bin/launchctl")
-            process.arguments = ["print", "\(domain)/\(label)"]
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = Pipe()
-            guard (try? process.run()) != nil else { return nil }
-            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let team = text.range(of: #""team-identifier" => "([A-Z0-9]+)""#, options: .regularExpression)
-                .flatMap { text[$0].split(separator: "\"").last.map(String.init) }
-            return (team, text.contains("job state = spawn failed"))
-        }.value
-    }
+    /// A background service as launchd knows it.
+    private struct LaunchdService {
+        let name: String
+        let service: SMAppService
+        let domain: String
+        let label: String
 
-    /// macOS keeps approving a background service across updates, but launchd saved the signing team at the time it
-    /// was registered and then refuses to start programs signed by another team (the agent exits with EX_CONFIG, the
-    /// helper never starts), while the status still reads "enabled". So after an update that changes the team, a
-    /// service launchd holds under the old team, or has given up on, has to be registered again. Services that aren't switched on are
-    /// left alone: the user hasn't been asked for those yet.
-    static func reregisterServicesIfTeamChanged() async {
-        guard let team = ownTeamIdentifier else { return }
-        let services: [(name: String, service: SMAppService, domain: String, label: String)] = [
-            ("scheduler agent", SMAppService.agent(plistName: agentPlistName), "gui/\(getuid())", "com.wakeupmanager.agent"),
-            ("wake helper", SMAppService.daemon(plistName: helperPlistName), "system", "com.wakeupmanager.helper"),
-        ]
-        for (name, service, domain, label) in services {
-            guard service.status == .enabled || service.status == .requiresApproval,
-                  let record = await launchdRecord(domain: domain, label: label),
-                  (record.team != nil && record.team != team) || record.spawnFailed
-            else { continue }
-            log.notice("The \(name, privacy: .public) is held under team \(record.team ?? "none", privacy: .public) (this app is \(team, privacy: .public)), spawn failed: \(record.spawnFailed): registering it again")
+        static let agent = LaunchdService(
+            name: "scheduler agent", service: SMAppService.agent(plistName: PermissionsModel.agentPlistName),
+            domain: "gui/\(getuid())", label: "com.wakeupmanager.agent")
+        static let helper = LaunchdService(
+            name: "wake helper", service: SMAppService.daemon(plistName: PermissionsModel.helperPlistName),
+            domain: "system", label: "com.wakeupmanager.helper")
+
+        static func of(_ kind: PermissionKind) -> LaunchdService? {
+            switch kind {
+            case .schedulerAgent: .agent
+            case .wakeHelper: .helper
+            case .notifications, .openAtLogin: nil
+            }
+        }
+
+        /// What launchd holds for the job: the team in the launch constraint it saved when the job was registered,
+        /// and whether it has given up starting the job. Nil when launchd has no such job.
+        func record() async -> (team: String?, spawnFailed: Bool)? {
+            let target = "\(domain)/\(label)"
+            return await Task.detached {
+                let process = Process()
+                process.executableURL = URL(filePath: "/bin/launchctl")
+                process.arguments = ["print", target]
+                let output = Pipe()
+                process.standardOutput = output
+                process.standardError = Pipe()
+                guard (try? process.run()) != nil else { return nil }
+                let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { return nil }
+                let team = text.range(of: #""team-identifier" => "([A-Z0-9]+)""#, options: .regularExpression)
+                    .flatMap { text[$0].split(separator: "\"").last.map(String.init) }
+                return (team, text.contains("job state = spawn failed"))
+            }.value
+        }
+
+        /// macOS keeps approving a service across updates, but launchd saved the signing team when it was
+        /// registered and refuses to start programs signed by another team (the agent exits with EX_CONFIG, the
+        /// helper never starts), while the status still reads "enabled". Healthy means launchd holds the job under
+        /// this app's team and hasn't given up on it.
+        func isHealthy(team: String?) async -> Bool {
+            guard let record = await record() else { return false }
+            if let team, let held = record.team, held != team { return false }
+            return !record.spawnFailed
+        }
+
+        /// Takes the job out of launchd. The user's own agent needs nothing special; the helper is a root daemon,
+        /// so that needs the user's password (macOS asks).
+        func removeJob() async {
+            guard await record() != nil else { return }
+            let command = "/bin/launchctl bootout \(domain)/\(label)"
+            await Task.detached {
+                if domain == "system" {
+                    var failure: NSDictionary?
+                    NSAppleScript(source: "do shell script \"\(command)\" with administrator privileges")?
+                        .executeAndReturnError(&failure)
+                    if let failure { PermissionsModel.log.error("Removing the \(name, privacy: .public) from launchd failed: \(failure, privacy: .public)") }
+                } else {
+                    let process = Process()
+                    process.executableURL = URL(filePath: "/bin/launchctl")
+                    process.arguments = ["bootout", "\(domain)/\(label)"]
+                    try? process.run()
+                    process.waitUntilExit()
+                }
+            }.value
+        }
+
+        /// Unregisters, clears launchd's job and registers again, so launchd saves this app's team afresh.
+        /// `askForPassword` allows the root helper to be removed, which shows the macOS password prompt.
+        /// Returns whether launchd now holds a healthy job (a service waiting for approval has none yet).
+        @discardableResult
+        func repair(team: String?, askForPassword: Bool) async -> Bool {
+            let log = PermissionsModel.log
             do {
                 try await service.unregister()
             } catch {
                 log.error("Unregistering the \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
+            if askForPassword || domain != "system" { await removeJob() }
             // macOS can still be finishing the removal, which refuses the new registration: give it a moment.
             for attempt in 1...3 {
                 do {
@@ -186,8 +230,23 @@ final class PermissionsModel {
                     if attempt < 3 { try? await Task.sleep(for: .seconds(Double(attempt))) }
                 }
             }
-            log.notice("The \(name, privacy: .public) is now \(String(describing: service.status), privacy: .public)")
+            let healthy = await isHealthy(team: team)
+            log.notice("The \(name, privacy: .public) is now \(String(describing: service.status), privacy: .public), healthy: \(healthy)")
             if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            return healthy
+        }
+    }
+
+    /// At launch: fix what can be fixed without asking, a service macOS has approved that launchd can't run (see
+    /// `LaunchdService.isHealthy`). The helper can't be cleared without the user's password, so if it stays stuck
+    /// the Permissions screen shows it as needing "Allow in Login Items", and that button finishes the job.
+    /// Services that aren't switched on are left alone: the user hasn't been asked for those yet.
+    static func repairServicesLaunchdCantRun() async {
+        let team = ownTeamIdentifier
+        for entry in [LaunchdService.agent, .helper] where entry.service.status == .enabled {
+            guard !(await entry.isHealthy(team: team)) else { continue }
+            log.notice("The \(entry.name, privacy: .public) is approved but launchd can't run it: registering it again")
+            await entry.repair(team: team, askForPassword: false)
         }
     }
 
@@ -211,12 +270,19 @@ final class PermissionsModel {
         case .openAtLogin:
             return status(of: SMAppService.mainApp, kind: kind, bundledFile: nil)
         case .schedulerAgent:
-            return status(of: SMAppService.agent(plistName: Self.agentPlistName), kind: kind,
-                          bundledFile: "Contents/Library/LaunchAgents/\(Self.agentPlistName)")
+            return await launchdChecked(status(of: LaunchdService.agent.service, kind: kind,
+                                               bundledFile: "Contents/Library/LaunchAgents/\(Self.agentPlistName)"), kind: kind)
         case .wakeHelper:
-            return status(of: SMAppService.daemon(plistName: Self.helperPlistName), kind: kind,
-                          bundledFile: "Contents/Library/LaunchDaemons/\(Self.helperPlistName)")
+            return await launchdChecked(status(of: LaunchdService.helper.service, kind: kind,
+                                               bundledFile: "Contents/Library/LaunchDaemons/\(Self.helperPlistName)"), kind: kind)
         }
+    }
+
+    /// Approved in Login Items isn't the same as running: if launchd can't run the service (usually because it was
+    /// registered under another signing team), show it as needing to be allowed again instead of green.
+    private func launchdChecked(_ status: PermissionStatus, kind: PermissionKind) async -> PermissionStatus {
+        guard status == .allowed, let entry = LaunchdService.of(kind) else { return status }
+        return await entry.isHealthy(team: Self.ownTeamIdentifier) ? status : .notAsked
     }
 
     /// Why macOS refused to register a service, kept so the row can show it.
@@ -264,11 +330,15 @@ final class PermissionsModel {
         case .openAtLogin:
             register(SMAppService.mainApp, kind: kind, name: "open at login")
 
-        case .schedulerAgent:
-            register(SMAppService.agent(plistName: Self.agentPlistName), kind: kind, name: "scheduler agent")
-
-        case .wakeHelper:
-            register(SMAppService.daemon(plistName: Self.helperPlistName), kind: kind, name: "wake helper")
+        case .schedulerAgent, .wakeHelper:
+            guard let entry = LaunchdService.of(kind) else { break }
+            if entry.service.status == .enabled {
+                // Approved but stuck (see `launchdChecked`): remove it completely and register it again.
+                registrationErrors[kind] = nil
+                await entry.repair(team: Self.ownTeamIdentifier, askForPassword: true)
+            } else {
+                register(entry.service, kind: kind, name: entry.name)
+            }
         }
         await refresh()
     }

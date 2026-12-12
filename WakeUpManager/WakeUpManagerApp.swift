@@ -113,8 +113,8 @@ struct WakeUpManagerApp: App {
         store.hasBattery = BatteryPowerSensor().current().batteryPercent != nil
         // Lives as long as the app does, so notices still arrive with the window closed.
         Task {
-            // Before the first status request, so a service left over from another signing team is replaced.
-            await PermissionsModel.reregisterServicesIfTeamChanged()
+            // Before the first status request, so a service launchd can't run (left over from another signing team) is replaced.
+            await PermissionsModel.repairServicesLaunchdCantRun()
             let notifier = SystemNotifier()
             await store.runLive { notices in notices.forEach(notifier.notify) }
         }
